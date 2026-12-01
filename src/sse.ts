@@ -29,6 +29,12 @@ export function subscribe(res: Response): Subscriber {
   subscribers.add(subscriber);
   console.log(`SSE : abonné ${subscriber.id} connecté, total ${subscribers.size}`);
 
+  /**============F8 : l'abonné qui quitte la page (onglet fermé, changement de page) est retiré============*/
+  res.on("close", () => {
+    subscribers.delete(subscriber);
+    console.log(`SSE : abonné ${subscriber.id} déconnecté, total ${subscribers.size}`);
+  });
+
   return subscriber;
 }
 
