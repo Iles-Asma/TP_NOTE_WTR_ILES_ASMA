@@ -1,6 +1,7 @@
 import path from "node:path";
 import express from "express";
 import { initDb } from "./db";
+import { resumeDeliveries } from "./delivery";
 import { errorHandler } from "./errors";
 import { api } from "./routes";
 
@@ -8,6 +9,8 @@ const PORT = Number(process.env.PORT ?? 3000);
 
 async function main(): Promise<void> {
   await initDb();
+  /**============F5 : reprend les livraisons des commandes expédiées avant un redémarrage============*/
+  await resumeDeliveries();
 
   const app = express();
   app.use(express.json());

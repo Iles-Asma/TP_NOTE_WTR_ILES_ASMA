@@ -1,4 +1,5 @@
 import { getOrders, getProducts, getUsers, saveOrders, saveProducts } from "./db";
+import { scheduleDelivery } from "./delivery";
 import { HttpError } from "./errors";
 import type { Order, Status } from "./types";
 
@@ -110,5 +111,8 @@ export async function updateOrderStatus(id: number, body: unknown): Promise<Orde
   }
   order.status = status;
   await saveOrders(orders);
+
+  /**============F5 : à l'expédition, la livraison automatique est programmée dans 20 secondes============*/
+  if (status === "shipped") await scheduleDelivery(order.id);
   return order;
 }

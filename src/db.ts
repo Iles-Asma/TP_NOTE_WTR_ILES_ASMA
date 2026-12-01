@@ -26,6 +26,7 @@ export async function initDb(): Promise<void> {
   if (!(await db.exists("/users"))) await db.push("/users", SEED_USERS);
   if (!(await db.exists("/products"))) await db.push("/products", SEED_PRODUCTS);
   if (!(await db.exists("/orders"))) await db.push("/orders", []);
+  if (!(await db.exists("/shippedAt"))) await db.push("/shippedAt", {});
 }
 
 export const getUsers = (): Promise<User[]> => db.getObject<User[]>("/users");
@@ -34,6 +35,11 @@ export const getOrders = (): Promise<Order[]> => db.getObject<Order[]>("/orders"
 
 export const saveProducts = (products: Product[]): Promise<void> => db.push("/products", products);
 export const saveOrders = (orders: Order[]): Promise<void> => db.push("/orders", orders);
+
+/**============F5 : date d'expédition de chaque commande (clé = id de commande), pour reprendre la livraison après un redémarrage============*/
+export type ShippedAt = Record<string, string>;
+export const getShippedAt = (): Promise<ShippedAt> => db.getObject<ShippedAt>("/shippedAt");
+export const saveShippedAt = (dates: ShippedAt): Promise<void> => db.push("/shippedAt", dates);
 
 /**============F2 : verrou, les écritures s'exécutent une par une pour que deux commandes simultanées ne lisent pas le même stock============*/
 let queue: Promise<unknown> = Promise.resolve();
