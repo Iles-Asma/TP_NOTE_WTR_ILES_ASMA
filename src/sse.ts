@@ -6,6 +6,7 @@ import type { Order, OrderEventName, Product, StockEventName } from "./types";
 type Subscriber = {
   id: number;
   res: Response;
+  orderId: Order["id"] | null; // null = flux global, sinon flux d'une seule commande (F10)
 };
 
 const subscribers = new Set<Subscriber>();
@@ -17,7 +18,7 @@ function write(res: Response, event: string, data: unknown): void {
 }
 
 /** Ouvre un flux SSE et enregistre l'abonné. */
-export function subscribe(res: Response): Subscriber {
+export function subscribe(res: Response, orderId: Order["id"] | null): Subscriber {
   res.writeHead(200, {
     "Content-Type": "text/event-stream",
     "Cache-Control": "no-cache",
@@ -25,9 +26,9 @@ export function subscribe(res: Response): Subscriber {
   });
   res.flushHeaders();
 
-  const subscriber: Subscriber = { id: nextSubscriberId++, res };
+  const subscriber: Subscriber = { id: nextSubscriberId++, res, orderId };
   subscribers.add(subscriber);
-  console.log(`SSE : abonné ${subscriber.id} connecté, total ${subscribers.size}`);
+  console.log(`SSE : abonné ${subscriber.id} connecté (${orderId === null ? "global" : `commande ${orderId}`}), total ${subscribers.size}`);
 
   /**============F8 : l'abonné qui quitte la page (onglet fermé, changement de page) est retiré============*/
   res.on("close", () => {
@@ -38,12 +39,21 @@ export function subscribe(res: Response): Subscriber {
   return subscriber;
 }
 
-/**============F7 : événement de commande (création, changement de statut, annulation)============*/
-export function publishOrderEvent(event: OrderEventName, order: Order): void {
-  for (const s of subscribers) write(s.res, event, { order });
+/** Envoie un événement à un seul abonné (ex : état initial de la commande). */
+export function sendTo(subscriber: Subscriber, event: string, data: unknown): void {
+  write(subscriber.res, event, data);
 }
 
-/**============F7 : événement de stock, nommé différemment des événements de commande============*/
+/**============F7 / F10 : événement de commande -> flux global + seulement le flux de CETTE commande (tri côté serveur)============*/
+export function publishOrderEvent(event: OrderEventName, order: Order): void {
+  for (const s of subscribers) {
+    if (s.orderId === null || s.orderId === order.id) write(s.res, event, { order });
+  }
+}
+
+/**============F7 : événement de stock -> flux global uniquement (distinct des événements de commande)============*/
 export function publishStockEvent(event: StockEventName, product: Product, delta: number): void {
-  for (const s of subscribers) write(s.res, event, { product, delta });
+  for (const s of subscribers) {
+    if (s.orderId === null) write(s.res, event, { product, delta });
+  }
 }

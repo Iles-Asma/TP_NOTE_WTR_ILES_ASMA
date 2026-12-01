@@ -2,7 +2,7 @@ import { Router } from "express";
 import { getOrders, getProducts, getUsers, withLock } from "./db";
 import { HttpError } from "./errors";
 import { createOrder, findOrder, parseId, updateOrderStatus } from "./orders";
-import { subscribe } from "./sse";
+import { sendTo, subscribe } from "./sse";
 
 /**============F6 : API REST (routes, verbes et codes de retour documentés dans le README)============*/
 export const api = Router();
@@ -44,6 +44,12 @@ api.patch("/orders/:id", async (req, res) => {
 
 /**============F7 : GET /api/events -> flux SSE global (toutes les commandes + le stock)============*/
 api.get("/events", (_req, res) => {
-  subscribe(res);
+  subscribe(res, null);
 });
 
+/**============F10 : GET /api/orders/:id/events -> flux SSE de cette seule commande (tri fait par le serveur)============*/
+api.get("/orders/:id/events", async (req, res) => {
+  const order = await findOrder(parseId(req.params.id)); // 404 si la commande n'existe pas
+  const subscriber = subscribe(res, order.id);
+  sendTo(subscriber, "order-snapshot", { order }); // état actuel dès la connexion
+});
