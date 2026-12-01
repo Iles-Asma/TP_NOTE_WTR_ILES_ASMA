@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Suivi de commande</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 640px; margin: 2rem auto; padding: 0 1rem; color: #222; }
+    h1 { font-size: 1.4rem; }
+    .connexion { font-size: .85rem; padding: .3rem .6rem; border-radius: 4px; display: inline-block; background: #eee; }
+    .connexion.ok { background: #d9f2df; color: #1d6b32; }
+    .connexion.ko { background: #fde2e1; color: #a12622; }
+    .details { margin: 1rem 0; line-height: 1.6; }
+    .etapes { display: flex; gap: .5rem; margin: 1.5rem 0; }
+    .etape { flex: 1; text-align: center; padding: .8rem .3rem; border-radius: 6px; background: #f0f0f0; color: #888; }
+    .etape.faite { background: #d9f2df; color: #1d6b32; font-weight: 600; }
+    .etape.courante { outline: 2px solid #1d6b32; }
+    .annulee { padding: 1rem; border-radius: 6px; background: #fde2e1; color: #a12622; font-weight: 600; text-align: center; }
+    #journal { font-size: .85rem; color: #555; padding-left: 1.2rem; }
+    form { display: flex; gap: .5rem; }
+  </style>
+</head>
+<body>
+  <p><a href="/">← Boutique</a></p>
+  <h1 id="titre">Suivi de commande</h1>
+
+  <!-- Sans ?id=..., on demande le numéro de commande -->
+  <form id="choix" hidden>
+    <input type="number" name="id" min="1" placeholder="N° de commande" required>
+    <button>Suivre</button>
+  </form>
+
+  <section id="suivi" hidden>
+    <span id="connexion" class="connexion">Connexion…</span>
+    <div class="details" id="details"></div>
+    <div id="statut"></div>
+    <h2 style="font-size:1rem">Historique en direct</h2>
+    <ul id="journal"></ul>
+  </section>
+
+  <script>
+    // F9 : page de suivi d'une commande, mise à jour en direct par SSE
+    const LIBELLES = { preparing: "En préparation", shipped: "Expédiée", delivered: "Livrée", cancelled: "Annulée" };
+    const ETAPES = ["preparing", "shipped", "delivered"];
+
+    const id = Number(new URLSearchParams(location.search).get("id"));
+    const $ = (sel) => document.querySelector(sel);
+
+    if (!Number.isInteger(id) || id <= 0) {
+      $("#choix").hidden = false;
+    } else {
+      $("#suivi").hidden = false;
+      $("#titre").textContent = `Suivi de la commande n°${id}`;
+      demarrer();
+    }
+
+    async function demarrer() {
+      // Noms des produits et clients pour un affichage lisible (API REST)
+      const [produits, clients] = await Promise.all([
+        fetch("/api/products").then((r) => r.json()),
+        fetch("/api/users").then((r) => r.json()),
+      ]);
+      const nomProduit = (pid) => produits.find((p) => p.id === pid)?.name ?? `Produit ${pid}`;
+      const nomClient = (uid) => clients.find((u) => u.id === uid)?.name ?? `Client ${uid}`;
+
+      // F9 / F10 : on s'abonne au flux de CETTE commande ; le serveur ne nous envoie que ses événements
+      const source = new EventSource(`/api/orders/${id}/events`);
+
+      source.onopen = () => setConnexion("Connecté — mises à jour en direct", "ok");
+      source.onerror = () => {
+        if (source.readyState === EventSource.CLOSED) {
+          // Réponse non 200 (ex : 404) : le navigateur abandonne
+          setConnexion("Commande introuvable", "ko");
+        } else {
+          setConnexion("Connexion perdue, reconnexion…", "ko");
+        }
+      };
+
+      // Événements nommés envoyés par le serveur pour cette commande
+      for (const nom of ["order-snapshot", "order-created", "order-status", "order-cancelled"]) {
+        source.addEventListener(nom, (e) => {
+          const { order } = JSON.parse(e.data);
+          afficher(order, nomProduit, nomClient);
+          journaliser(nom === "order-snapshot" ? `État actuel : ${LIBELLES[order.status]}` : `Nouveau statut : ${LIBELLES[order.status]}`);
+        });
+      }
+    }
+
+    function afficher(order, nomProduit, nomClient) {
+      $("#details").innerHTML = "";
+      const lignes = [
+        `Client : ${nomClient(order.userId)}`,
+        `Produit : ${nomProduit(order.productId)} × ${order.quantity}`,
+        `Passée le : ${new Date(order.createdAt).toLocaleString("fr-FR")}`,
+      ];
+      for (const texte of lignes) {
+        const div = document.createElement("div");
+        div.textContent = texte;
+        $("#details").append(div);
+      }
+
+      const statut = $("#statut");
+      statut.innerHTML = "";
+      if (order.status === "cancelled") {
+        const div = document.createElement("div");
+        div.className = "annulee";
+        div.textContent = "Commande annulée";
+        statut.append(div);
+        return;
+      }
+      const etapes = document.createElement("div");
+      etapes.className = "etapes";
+      const position = ETAPES.indexOf(order.status);
+      ETAPES.forEach((etape, i) => {
+        const div = document.createElement("div");
+        div.className = "etape" + (i <= position ? " faite" : "") + (i === position ? " courante" : "");
+        div.textContent = LIBELLES[etape];
+        etapes.append(div);
+      });
+      statut.append(etapes);
+    }
+
+    function journaliser(texte) {
+      const li = document.createElement("li");
+      li.textContent = `${new Date().toLocaleTimeString("fr-FR")} — ${texte}`;
+      $("#journal").prepend(li);
+    }
+
+    function setConnexion(texte, etat) {
+      const el = $("#connexion");
+      el.textContent = texte;
+      el.className = `connexion ${etat}`;
+    }
+  </script>
+</body>
+</html>
