@@ -1,4 +1,5 @@
 import { getOrders, getShippedAt, saveOrders, saveShippedAt, withLock } from "./db";
+import { publishOrderEvent } from "./sse";
 
 /**============F5 : livraison automatique 20 secondes après l'expédition============*/
 export const DELIVERY_DELAY_MS = 20_000;
@@ -25,6 +26,8 @@ async function deliver(orderId: number): Promise<void> {
 
   order.status = "delivered";
   await saveOrders(orders);
+  /**============F5 / F7 : la livraison automatique est poussée par le serveur en SSE============*/
+  publishOrderEvent("order-status", order);
   console.log(`Commande ${orderId} livrée automatiquement`);
 }
 

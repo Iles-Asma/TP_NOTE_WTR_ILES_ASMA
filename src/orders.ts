@@ -1,6 +1,7 @@
 import { getOrders, getProducts, getUsers, saveOrders, saveProducts } from "./db";
 import { scheduleDelivery } from "./delivery";
 import { HttpError } from "./errors";
+import { publishOrderEvent, publishStockEvent } from "./sse";
 import type { Order, Status } from "./types";
 
 const STATUSES: readonly Status[] = ["preparing", "shipped", "delivered", "cancelled"];
@@ -69,6 +70,10 @@ export async function createOrder(body: unknown): Promise<Order> {
   product.stock -= quantity;
   await saveProducts(products);
   await saveOrders([...orders, order]);
+
+  /**============F7 : création de commande + variation de stock diffusées en SSE============*/
+  publishOrderEvent("order-created", order);
+  publishStockEvent("stock-updated", product, -quantity);
   return order;
 }
 
@@ -90,12 +95,16 @@ export async function updateOrderStatus(id: number, body: unknown): Promise<Orde
     }
     const products = await getProducts();
     const product = products.find((p) => p.id === order.productId);
+    order.status = "cancelled";
+    await saveOrders(orders);
+    /**============F7 : annulation diffusée en SSE============*/
+    publishOrderEvent("order-cancelled", order);
     if (product) {
       product.stock += order.quantity;
       await saveProducts(products);
+      /**============F7 : variation de stock diffusée en SSE============*/
+      publishStockEvent("stock-updated", product, order.quantity);
     }
-    order.status = "cancelled";
-    await saveOrders(orders);
     return order;
   }
 
@@ -111,6 +120,8 @@ export async function updateOrderStatus(id: number, body: unknown): Promise<Orde
   }
   order.status = status;
   await saveOrders(orders);
+  /**============F7 : changement de statut diffusé en SSE============*/
+  publishOrderEvent("order-status", order);
 
   /**============F5 : à l'expédition, la livraison automatique est programmée dans 20 secondes============*/
   if (status === "shipped") await scheduleDelivery(order.id);

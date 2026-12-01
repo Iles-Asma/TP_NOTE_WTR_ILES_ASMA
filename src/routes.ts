@@ -2,6 +2,7 @@ import { Router } from "express";
 import { getOrders, getProducts, getUsers, withLock } from "./db";
 import { HttpError } from "./errors";
 import { createOrder, findOrder, parseId, updateOrderStatus } from "./orders";
+import { subscribe } from "./sse";
 
 /**============F6 : API REST (routes, verbes et codes de retour documentés dans le README)============*/
 export const api = Router();
@@ -40,3 +41,9 @@ api.patch("/orders/:id", async (req, res) => {
   const id = parseId(req.params.id);
   res.json(await withLock(() => updateOrderStatus(id, req.body)));
 });
+
+/**============F7 : GET /api/events -> flux SSE global (toutes les commandes + le stock)============*/
+api.get("/events", (_req, res) => {
+  subscribe(res);
+});
+
