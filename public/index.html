@@ -1,3 +1,151 @@
 <!doctype html>
-<html lang="fr"><head><meta charset="utf-8"><title>Boutique</title></head>
-<body><h1>Boutique — suivi de commandes</h1></body></html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Boutique — commandes en direct</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 960px; margin: 2rem auto; padding: 0 1rem; color: #222; }
+    h1 { font-size: 1.4rem; } h2 { font-size: 1.1rem; margin-top: 2rem; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { text-align: left; padding: .4rem .5rem; border-bottom: 1px solid #e5e5e5; }
+    form { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; }
+    .erreur { color: #a12622; } .ok { color: #1d6b32; }
+    #journal { font-family: ui-monospace, monospace; font-size: .8rem; max-height: 220px; overflow: auto; background: #f7f7f7; padding: .5rem; }
+    button { cursor: pointer; }
+  </style>
+</head>
+<body>
+  <h1>Boutique — commandes en direct</h1>
+  <p>Flux global : <span id="connexion">connexion…</span></p>
+
+  <h2>Produits</h2>
+  <table><thead><tr><th>#</th><th>Produit</th><th>Stock</th></tr></thead><tbody id="produits"></tbody></table>
+
+  <h2>Nouvelle commande</h2>
+  <form id="creation">
+    <select name="userId" id="clients"></select>
+    <select name="productId" id="choixProduit"></select>
+    <input type="number" name="quantity" min="1" value="1" style="width:5rem">
+    <button>Commander</button>
+    <span id="message"></span>
+  </form>
+
+  <h2>Commandes</h2>
+  <table>
+    <thead><tr><th>#</th><th>Client</th><th>Produit</th><th>Qté</th><th>Statut</th><th>Actions</th></tr></thead>
+    <tbody id="commandes"></tbody>
+  </table>
+
+  <h2>Événements SSE reçus</h2>
+  <div id="journal"></div>
+
+  <script>
+    const LIBELLES = { preparing: "En préparation", shipped: "Expédiée", delivered: "Livrée", cancelled: "Annulée" };
+    const $ = (sel) => document.querySelector(sel);
+    let clients = [], produits = [], commandes = [];
+
+    const nomClient = (id) => clients.find((u) => u.id === id)?.name ?? id;
+    const nomProduit = (id) => produits.find((p) => p.id === id)?.name ?? id;
+
+    function cellule(tr, texte) {
+      const td = document.createElement("td");
+      td.textContent = texte;
+      tr.append(td);
+      return td;
+    }
+
+    function afficherProduits() {
+      $("#produits").innerHTML = "";
+      $("#choixProduit").innerHTML = "";
+      for (const p of produits) {
+        const tr = document.createElement("tr");
+        cellule(tr, p.id); cellule(tr, p.name); cellule(tr, p.stock);
+        $("#produits").append(tr);
+        $("#choixProduit").append(new Option(`${p.name} (stock ${p.stock})`, p.id));
+      }
+    }
+
+    function bouton(td, texte, status, id) {
+      const b = document.createElement("button");
+      b.textContent = texte;
+      b.onclick = () => changerStatut(id, status);
+      td.append(b, " ");
+    }
+
+    function afficherCommandes() {
+      $("#commandes").innerHTML = "";
+      for (const o of [...commandes].sort((a, b) => b.id - a.id)) {
+        const tr = document.createElement("tr");
+        cellule(tr, o.id); cellule(tr, nomClient(o.userId)); cellule(tr, nomProduit(o.productId));
+        cellule(tr, o.quantity); cellule(tr, LIBELLES[o.status]);
+        const td = cellule(tr, "");
+        if (o.status === "preparing") { bouton(td, "Expédier", "shipped", o.id); bouton(td, "Annuler", "cancelled", o.id); }
+        if (o.status === "shipped") bouton(td, "Livrer", "delivered", o.id);
+        const lien = document.createElement("a");
+        lien.href = `/suivi.html?id=${o.id}`; lien.target = "_blank"; lien.textContent = "Suivre";
+        td.append(lien);
+        $("#commandes").append(tr);
+      }
+    }
+
+    function message(texte, ok) {
+      $("#message").textContent = texte;
+      $("#message").className = ok ? "ok" : "erreur";
+    }
+
+    async function changerStatut(id, status) {
+      const r = await fetch(`/api/orders/${id}`, {
+        method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status }),
+      });
+      if (!r.ok) message(`Erreur ${r.status} : ${(await r.json()).error}`, false);
+    }
+
+    $("#creation").onsubmit = async (e) => {
+      e.preventDefault();
+      const f = new FormData(e.target);
+      const corps = { userId: Number(f.get("userId")), productId: Number(f.get("productId")), quantity: Number(f.get("quantity")) };
+      const r = await fetch("/api/orders", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(corps) });
+      const data = await r.json();
+      message(r.ok ? `Commande n°${data.id} créée` : `Erreur ${r.status} : ${data.error}`, r.ok);
+    };
+
+    function journal(nom, data) {
+      const ligne = document.createElement("div");
+      ligne.textContent = `${new Date().toLocaleTimeString("fr-FR")}  ${nom}  ${data}`;
+      $("#journal").prepend(ligne);
+    }
+
+    async function demarrer() {
+      [clients, produits, commandes] = await Promise.all(
+        ["/api/users", "/api/products", "/api/orders"].map((u) => fetch(u).then((r) => r.json())),
+      );
+      for (const u of clients) $("#clients").append(new Option(u.name, u.id));
+      afficherProduits();
+      afficherCommandes();
+
+      // Flux global : tous les événements de commande et de stock
+      const source = new EventSource("/api/events");
+      source.onopen = () => { $("#connexion").textContent = "connecté"; $("#connexion").className = "ok"; };
+      source.onerror = () => { $("#connexion").textContent = "déconnecté, reconnexion…"; $("#connexion").className = "erreur"; };
+
+      for (const nom of ["order-created", "order-status", "order-cancelled"]) {
+        source.addEventListener(nom, (e) => {
+          const { order } = JSON.parse(e.data);
+          commandes = commandes.filter((o) => o.id !== order.id).concat(order);
+          afficherCommandes();
+          journal(nom, `commande ${order.id} → ${order.status}`);
+        });
+      }
+      source.addEventListener("stock-updated", (e) => {
+        const { product, delta } = JSON.parse(e.data);
+        produits = produits.map((p) => (p.id === product.id ? product : p));
+        afficherProduits();
+        journal("stock-updated", `${product.name} : ${delta > 0 ? "+" : ""}${delta} → ${product.stock}`);
+      });
+    }
+
+    demarrer();
+  </script>
+</body>
+</html>
